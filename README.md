@@ -62,6 +62,52 @@ source venv/bin/activate
 python analisador.py
 ```
 
+## Rodando com gunicorn (produção)
+
+O `app.run()` embutido é só para desenvolvimento. Em produção use o gunicorn:
+
+```bash
+source venv/bin/activate
+gunicorn --bind 0.0.0.0:8080 --workers 2 --threads 4 --timeout 300 app:app
+```
+
+## Deploy no Google Cloud Run
+
+O projeto já inclui `Dockerfile`, `.dockerignore` e `.gcloudignore` prontos.
+O container sobe o gunicorn lendo a porta da variável `PORT` injetada pelo
+Cloud Run.
+
+Pré-requisitos: `gcloud` autenticado (`gcloud auth login`) e um projeto
+selecionado (`gcloud config set project SEU_PROJETO`).
+
+Deploy a partir do código-fonte (o Cloud Build usa o `Dockerfile`):
+
+```bash
+gcloud run deploy pericia-prnu \
+  --source . \
+  --region southamerica-east1 \
+  --memory 2Gi \
+  --cpu 2 \
+  --timeout 300 \
+  --allow-unauthenticated
+```
+
+Flags que importam para esta aplicação:
+
+- `--memory 2Gi` — a perícia carrega N imagens em memória e usa numpy/scipy/
+  opencv; 2 GB é um ponto de partida seguro. Suba para 4Gi se usar muitas
+  imagens de calibração em alta resolução.
+- `--cpu 2` — o filtro de Wiener e a correlação são intensivos em CPU.
+- `--timeout 300` — alinhado ao timeout do gunicorn, evita HTTP 504 em análises
+  longas.
+- `--allow-unauthenticated` — deixa a URL pública. Remova se quiser exigir
+  autenticação IAM.
+
+> Nenhuma imagem é versionada nem enviada no build: `.gcloudignore` e
+> `.dockerignore` excluem `venv/`, `fotos/`, `fotos_teste/` e arquivos de
+> imagem. Os uploads são processados em arquivos temporários e descartados a
+> cada requisição.
+
 ## Estrutura
 
 ```
@@ -71,6 +117,9 @@ templates/index.html # Interface web
 static/style.css     # Estilos
 static/app.js        # Lógica de upload e exibição de resultados
 requirements.txt     # Dependências
+Dockerfile           # Imagem para Cloud Run (gunicorn)
+.dockerignore        # Exclui venv/imagens do build Docker
+.gcloudignore        # Exclui venv/imagens do upload ao Cloud Build
 ```
 
 ## Observações forenses

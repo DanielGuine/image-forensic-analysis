@@ -1,0 +1,34 @@
+# Ambiente virtual e caches Python
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Git e metadados
+.git/
+.gitignore
+
+# Pastas/arquivos de imagens (nunca entram na imagem Docker)
+fotos/
+fotos_teste/
+uploads/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.tif
+*.tiff
+*.webp
+*.gif
+
+# IDE / SO
+.vscode/
+.idea/
+.DS_Store
+
+# Build local
+Dockerfile
+.dockerignore
+.gcloudignore
+*.log

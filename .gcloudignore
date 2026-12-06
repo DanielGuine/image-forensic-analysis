@@ -1,0 +1,31 @@
+# Ambiente virtual e caches Python
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Git e metadados
+.git/
+.gitignore
+
+# Imagens: nunca enviar ao build do Cloud Run
+fotos/
+fotos_teste/
+uploads/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.tif
+*.tiff
+*.webp
+*.gif
+
+# IDE / SO
+.vscode/
+.idea/
+.DS_Store
+*.log
+
+# NÃO ignorar o Dockerfile: o Cloud Build precisa dele.
