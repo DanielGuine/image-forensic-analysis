@@ -115,28 +115,67 @@ Flags que importam para esta aplicação:
 
 ## Deploy contínuo (a cada push na `master`)
 
-O repositório inclui um `cloudbuild.yaml` que builda a imagem, publica no
-Artifact Registry e faz o deploy no Cloud Run. Basta criar **uma vez** um
-trigger do Cloud Build ligado ao GitHub; depois disso, todo push na `master`
-dispara um novo deploy automaticamente.
+### Como o fluxo funciona
 
-Os comandos abaixo usam o `gcloud`. Substitua `SEU_PROJETO` pelo ID do seu
-projeto no GCP. O serviço se chama `image-forensic-analysis` (igual ao
-repositório) e a região é `southamerica-east1`.
+Três peças conversam entre si:
 
-### 1. Habilitar as APIs necessárias
+1. **GitHub** — guarda o código. A cada `git push`, ele avisa o Google Cloud
+   (via webhook) que houve um push e em qual branch.
+2. **Cloud Build** — o "operário" do GCP. Tem um **trigger** configurado para:
+   *"quando chegar push na branch `master` deste repositório, execute o
+   `cloudbuild.yaml`"*. Push em qualquer outra branch é ignorado — é isto que
+   garante que **só a master reflete na aplicação**.
+3. **Cloud Run** — onde a aplicação roda e fica pública. O último passo do
+   `cloudbuild.yaml` atualiza o Cloud Run com a imagem recém-buildada.
+
+Encadeando:
+
+```
+git push na master
+   -> GitHub dispara o webhook
+      -> Cloud Build aciona o trigger (branch ^master$)
+         -> executa o cloudbuild.yaml: build da imagem -> push no Artifact Registry -> deploy
+            -> Cloud Run passa a servir a versão nova
+
+(push em outra branch -> trigger NÃO dispara -> nada muda na aplicação)
+```
+
+A ligação entre GitHub e Cloud Build é feita **uma única vez** (você autoriza um
+app do Google no seu GitHub). Depois é automático; você só dá `git push`.
+
+### Passo a passo (do zero)
+
+Pré-requisitos: ter o [`gcloud` instalado](https://cloud.google.com/sdk/docs/install)
+e estar logado (`gcloud auth login`). Em todos os comandos, troque
+`SEU_PROJETO` pelo ID do seu projeto no GCP.
+
+#### Passo 0 — Criar/selecionar o projeto GCP e ativar o faturamento
 
 ```bash
+# Se ainda não tem um projeto, crie um (o ID precisa ser único no Google):
+gcloud projects create SEU_PROJETO
+
+# Selecione-o como projeto ativo:
 gcloud config set project SEU_PROJETO
+```
+
+Ative o faturamento no projeto pelo console
+(**Billing → Link a billing account**). Sem isso, Cloud Run e Cloud Build não
+rodam. O uso para uma ferramenta de testes tende a ficar no free tier.
+
+#### Passo 1 — Habilitar as APIs necessárias
+
+```bash
 gcloud services enable \
   cloudbuild.googleapis.com \
   run.googleapis.com \
   artifactregistry.googleapis.com
 ```
 
-### 2. Criar o repositório no Artifact Registry
+#### Passo 2 — Criar o repositório de imagens (Artifact Registry)
 
-O `cloudbuild.yaml` publica a imagem num repositório chamado `containers`:
+O `cloudbuild.yaml` publica a imagem Docker num repositório chamado
+`containers`. Crie-o uma vez:
 
 ```bash
 gcloud artifacts repositories create containers \
@@ -145,64 +184,81 @@ gcloud artifacts repositories create containers \
   --description="Imagens do image-forensic-analysis"
 ```
 
-### 3. Dar as permissões ao Cloud Build
+#### Passo 3 — Dar permissões à conta de serviço do Cloud Build
 
-O deploy é feito pela conta de serviço do Cloud Build. Ela precisa poder
+O deploy é executado por uma conta de serviço do Cloud Build. Ela precisa poder
 publicar a imagem e administrar o Cloud Run:
 
 ```bash
 PROJECT_NUMBER=$(gcloud projects describe SEU_PROJETO --format='value(projectNumber)')
 CB_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
-# Deploy no Cloud Run
 gcloud projects add-iam-policy-binding SEU_PROJETO \
   --member="serviceAccount:${CB_SA}" --role="roles/run.admin"
-
-# Publicar no Artifact Registry
 gcloud projects add-iam-policy-binding SEU_PROJETO \
   --member="serviceAccount:${CB_SA}" --role="roles/artifactregistry.writer"
-
-# Permitir que o Cloud Build "aja como" a conta de runtime do Cloud Run
 gcloud projects add-iam-policy-binding SEU_PROJETO \
   --member="serviceAccount:${CB_SA}" --role="roles/iam.serviceAccountUser"
 ```
 
-> Observação: contas de serviço e papéis exatos podem variar conforme o projeto
-> (em projetos novos o Cloud Build pode usar uma SA dedicada em vez da
-> `...-compute@`). Se um build falhar por permissão, o log do Cloud Build diz
+> Em projetos novos o Cloud Build pode usar uma conta de serviço dedicada em vez
+> da `...-compute@`. Se um build falhar por permissão, o log do Cloud Build diz
 > exatamente qual papel falta — conceda e rode de novo.
 
-### 4. Conectar o repositório GitHub e criar o trigger
+#### Passo 4 — Conectar o repositório GitHub (feito uma vez, pelo console)
 
-Pelo **console** (caminho recomendado, resolve a autenticação com o GitHub):
+Esta é a etapa que liga o GitHub ao Cloud Build. Precisa ser pelo console
+porque envolve autorizar o app do Google no GitHub:
 
-1. Acesse **Cloud Build → Triggers** e clique em **Connect repository**.
-2. Escolha **GitHub (Cloud Build GitHub App)** e autorize o acesso ao
-   repositório `DanielGuine/image-forensic-analysis`.
-3. Clique em **Create a trigger** e preencha:
-   - **Event**: Push to a branch
-   - **Branch**: `^master$`
-   - **Configuration**: Cloud Build configuration file (yaml)
-   - **Location**: Repository, arquivo `cloudbuild.yaml`
-4. Salve.
+1. No console, abra **Cloud Build → Triggers**.
+2. Em **Region**, escolha `southamerica-east1`.
+3. Clique em **Connect repository**.
+4. Selecione **GitHub (Cloud Build GitHub App)** e faça login no GitHub.
+5. Autorize o acesso ao repositório `DanielGuine/image-forensic-analysis`.
+   (O GitHub instala o "Google Cloud Build" app no repo — é o que entrega os
+   webhooks de push.)
 
-Ou via `gcloud` (após conectar a conexão do GitHub pelo console uma vez):
+#### Passo 5 — Criar o trigger (só master)
+
+Ainda em **Cloud Build → Triggers**, clique em **Create trigger** e preencha:
+
+- **Name**: `deploy-master`
+- **Event**: *Push to a branch*
+- **Source**: a conexão/repo que você acabou de conectar
+- **Branch**: `^master$`  ← **é isto que restringe o deploy à master**
+- **Configuration**: *Cloud Build configuration file (yaml)*
+- **Location**: *Repository*, caminho `cloudbuild.yaml`
+
+Salve. Equivalente via `gcloud` (depois de conectar o repo no Passo 4):
 
 ```bash
 gcloud builds triggers create github \
   --name="deploy-master" \
+  --region="southamerica-east1" \
   --repo-name="image-forensic-analysis" \
   --repo-owner="DanielGuine" \
   --branch-pattern="^master$" \
   --build-config="cloudbuild.yaml"
 ```
 
-### 5. Testar
+#### Passo 6 — Testar
 
-Faça um push qualquer na `master` (ou clique em **Run** no trigger). Acompanhe
-em **Cloud Build → History**; ao terminar, o Cloud Run aponta para a nova
-revisão. A URL pública do serviço aparece em
-**Cloud Run → image-forensic-analysis**.
+Dispare o primeiro deploy de um destes jeitos:
+
+```bash
+# opção A: um push qualquer na master
+git commit --allow-empty -m "trigger primeiro deploy" && git push origin master
+
+# opção B: rodar o trigger manualmente, sem commitar
+gcloud builds triggers run deploy-master \
+  --region=southamerica-east1 --branch=master
+```
+
+Acompanhe em **Cloud Build → History**. Quando o build terminar, a URL pública
+aparece em **Cloud Run → image-forensic-analysis** (ou via
+`gcloud run services describe image-forensic-analysis --region southamerica-east1 --format='value(status.url)'`).
+
+A partir daí, **todo push na master** repete esse ciclo automaticamente.
 
 > Ajustar limites de segurança no deploy contínuo: adicione uma flag
 > `--set-env-vars` no passo `deploy` do `cloudbuild.yaml` (ex.:
