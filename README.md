@@ -68,8 +68,13 @@ O `app.run()` embutido é só para desenvolvimento. Em produção use o gunicorn
 
 ```bash
 source venv/bin/activate
-gunicorn --bind 0.0.0.0:8080 --workers 2 --threads 4 --timeout 300 app:app
+gunicorn --bind 0.0.0.0:8080 --workers 1 --threads 8 --timeout 300 app:app
 ```
+
+> Por que **1 worker**? O rate limiter guarda os contadores em memória, que é
+> por processo. Com vários workers, cada um conta separado e o limite por IP
+> deixa de valer. Para rodar com mais workers, use um storage compartilhado
+> (veja "Segurança" abaixo).
 
 ## Deploy no Google Cloud Run
 
@@ -107,6 +112,59 @@ Flags que importam para esta aplicação:
 > `.dockerignore` excluem `venv/`, `fotos/`, `fotos_teste/` e arquivos de
 > imagem. Os uploads são processados em arquivos temporários e descartados a
 > cada requisição.
+
+## Segurança (aplicação pública)
+
+A aplicação foi endurecida para ficar exposta publicamente. Defesas ativas:
+
+- **Validação de conteúdo, não só de extensão.** Cada upload é decodificado
+  com OpenCV; arquivos que não são imagens reais (ou estão corrompidos) são
+  rejeitados com mensagem segura.
+- **Teto de resolução** por imagem (`MAX_MEGAPIXELS`, padrão 48 MP) para evitar
+  que imagens gigantes estourem a memória do worker.
+- **Limite de quantidade** de arquivos por requisição (`MAX_CALIBRACAO` e
+  `MAX_TESTE`, padrão 30 cada).
+- **Limite de tamanho** do corpo da requisição (`MAX_CONTENT_LENGTH_MB`,
+  padrão 60 MB) — devolve HTTP 413 se excedido.
+- **Rate limiting por IP** (`RATE_LIMIT_ANALISE`, padrão `10 per minute`) —
+  devolve HTTP 429 se excedido.
+- **Mensagens de erro sem vazamento**: detalhes internos vão para o log do
+  servidor; o cliente recebe mensagens genéricas, sem caminhos de arquivo.
+- **Cabeçalhos de segurança** em toda resposta: `Content-Security-Policy`
+  restritiva, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`.
+- **Debug desligado**: o modo debug do Flask só liga com `FLASK_DEBUG=1` e
+  nunca é usado em produção (o gunicorn não passa por ele).
+
+Todos os limites são configuráveis por variável de ambiente (nomes entre
+parênteses acima), sem precisar mexer no código. Exemplo no Cloud Run:
+
+```bash
+gcloud run deploy pericia-prnu --source . --region southamerica-east1 \
+  --memory 2Gi --cpu 2 --timeout 300 --allow-unauthenticated \
+  --set-env-vars "RATE_LIMIT_ANALISE=5 per minute,MAX_MEGAPIXELS=24"
+```
+
+### Rate limiting confiável com mais de um worker
+
+O rate limiter usa storage **em memória por padrão**, que é por processo. Com
+vários workers do gunicorn ou várias instâncias do Cloud Run, o limite por IP
+deixa de ser confiável. Duas saídas:
+
+1. **Rodar com 1 worker** (padrão do `Dockerfile`) e escalar via threads e
+   instâncias. Simples, sem infra extra.
+2. **Usar um storage compartilhado** (Redis). Suba um Redis (ex.: Memorystore)
+   e configure:
+
+   ```bash
+   --set-env-vars "RATELIMIT_STORAGE_URI=redis://SEU_HOST:6379"
+   ```
+
+   Aí pode aumentar `--workers` com segurança no `Dockerfile`.
+
+> Observação de infraestrutura: o Cloud Run pode escalar para **múltiplas
+> instâncias** sob carga. Se o rate limit por IP for crítico, use Redis
+> (opção 2) ou limite o escalonamento com `--max-instances 1`.
 
 ## Estrutura
 

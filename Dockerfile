@@ -27,7 +27,9 @@ EXPOSE 8080
 
 # gunicorn em produção:
 # - shell form para expandir ${PORT}
-# - 2 workers (cada um carrega numpy/scipy/opencv; mais workers = mais RAM)
-# - 4 threads por worker para lidar com uploads concorrentes
+# - 1 worker por padrão: o rate limiter usa storage em memória (por processo);
+#   com vários workers o limite por IP deixaria de ser confiável. Para escalar
+#   com mais workers, configure RATELIMIT_STORAGE_URI (Redis) — veja o README.
+# - 8 threads para absorver uploads concorrentes com um único worker
 # - timeout alto: a perícia PRNU pode levar dezenas de segundos com muitas imagens
-CMD exec gunicorn --bind "0.0.0.0:${PORT}" --workers 2 --threads 4 --timeout 300 app:app
+CMD exec gunicorn --bind "0.0.0.0:${PORT}" --workers 1 --threads 8 --timeout 300 app:app

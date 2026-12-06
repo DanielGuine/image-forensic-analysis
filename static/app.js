@@ -1,5 +1,8 @@
 "use strict";
 
+// Teto de arquivos por categoria (espelha o MAX_CALIBRACAO/MAX_TESTE do backend).
+const MAX_ARQUIVOS = 30;
+
 // Mantém o estado dos arquivos selecionados por zona, já que combinamos
 // seleção via clique com arrastar-e-soltar.
 const estado = {
@@ -77,6 +80,15 @@ form.addEventListener("submit", async (e) => {
   }
   if (estado.teste.length === 0) {
     mostrarErro("Selecione ao menos uma imagem de teste.");
+    return;
+  }
+  // Limites espelham os do servidor (que continua sendo a autoridade).
+  if (estado.calibracao.length > MAX_ARQUIVOS) {
+    mostrarErro(`Máximo de ${MAX_ARQUIVOS} imagens de calibração por análise.`);
+    return;
+  }
+  if (estado.teste.length > MAX_ARQUIVOS) {
+    mostrarErro(`Máximo de ${MAX_ARQUIVOS} imagens de teste por análise.`);
     return;
   }
 
