@@ -113,6 +113,102 @@ Flags que importam para esta aplicação:
 > imagem. Os uploads são processados em arquivos temporários e descartados a
 > cada requisição.
 
+## Deploy contínuo (a cada push na `master`)
+
+O repositório inclui um `cloudbuild.yaml` que builda a imagem, publica no
+Artifact Registry e faz o deploy no Cloud Run. Basta criar **uma vez** um
+trigger do Cloud Build ligado ao GitHub; depois disso, todo push na `master`
+dispara um novo deploy automaticamente.
+
+Os comandos abaixo usam o `gcloud`. Substitua `SEU_PROJETO` pelo ID do seu
+projeto no GCP. O serviço se chama `image-forensic-analysis` (igual ao
+repositório) e a região é `southamerica-east1`.
+
+### 1. Habilitar as APIs necessárias
+
+```bash
+gcloud config set project SEU_PROJETO
+gcloud services enable \
+  cloudbuild.googleapis.com \
+  run.googleapis.com \
+  artifactregistry.googleapis.com
+```
+
+### 2. Criar o repositório no Artifact Registry
+
+O `cloudbuild.yaml` publica a imagem num repositório chamado `containers`:
+
+```bash
+gcloud artifacts repositories create containers \
+  --repository-format=docker \
+  --location=southamerica-east1 \
+  --description="Imagens do image-forensic-analysis"
+```
+
+### 3. Dar as permissões ao Cloud Build
+
+O deploy é feito pela conta de serviço do Cloud Build. Ela precisa poder
+publicar a imagem e administrar o Cloud Run:
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe SEU_PROJETO --format='value(projectNumber)')
+CB_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+
+# Deploy no Cloud Run
+gcloud projects add-iam-policy-binding SEU_PROJETO \
+  --member="serviceAccount:${CB_SA}" --role="roles/run.admin"
+
+# Publicar no Artifact Registry
+gcloud projects add-iam-policy-binding SEU_PROJETO \
+  --member="serviceAccount:${CB_SA}" --role="roles/artifactregistry.writer"
+
+# Permitir que o Cloud Build "aja como" a conta de runtime do Cloud Run
+gcloud projects add-iam-policy-binding SEU_PROJETO \
+  --member="serviceAccount:${CB_SA}" --role="roles/iam.serviceAccountUser"
+```
+
+> Observação: contas de serviço e papéis exatos podem variar conforme o projeto
+> (em projetos novos o Cloud Build pode usar uma SA dedicada em vez da
+> `...-compute@`). Se um build falhar por permissão, o log do Cloud Build diz
+> exatamente qual papel falta — conceda e rode de novo.
+
+### 4. Conectar o repositório GitHub e criar o trigger
+
+Pelo **console** (caminho recomendado, resolve a autenticação com o GitHub):
+
+1. Acesse **Cloud Build → Triggers** e clique em **Connect repository**.
+2. Escolha **GitHub (Cloud Build GitHub App)** e autorize o acesso ao
+   repositório `DanielGuine/image-forensic-analysis`.
+3. Clique em **Create a trigger** e preencha:
+   - **Event**: Push to a branch
+   - **Branch**: `^master$`
+   - **Configuration**: Cloud Build configuration file (yaml)
+   - **Location**: Repository, arquivo `cloudbuild.yaml`
+4. Salve.
+
+Ou via `gcloud` (após conectar a conexão do GitHub pelo console uma vez):
+
+```bash
+gcloud builds triggers create github \
+  --name="deploy-master" \
+  --repo-name="image-forensic-analysis" \
+  --repo-owner="DanielGuine" \
+  --branch-pattern="^master$" \
+  --build-config="cloudbuild.yaml"
+```
+
+### 5. Testar
+
+Faça um push qualquer na `master` (ou clique em **Run** no trigger). Acompanhe
+em **Cloud Build → History**; ao terminar, o Cloud Run aponta para a nova
+revisão. A URL pública do serviço aparece em
+**Cloud Run → image-forensic-analysis**.
+
+> Ajustar limites de segurança no deploy contínuo: adicione uma flag
+> `--set-env-vars` no passo `deploy` do `cloudbuild.yaml` (ex.:
+> `--set-env-vars=RATE_LIMIT_ANALISE=5 per minute`). Por ser versionada, a
+> mudança entra no próximo push.
+
 ## Segurança (aplicação pública)
 
 A aplicação foi endurecida para ficar exposta publicamente. Defesas ativas:
@@ -176,6 +272,7 @@ static/style.css     # Estilos
 static/app.js        # Lógica de upload e exibição de resultados
 requirements.txt     # Dependências
 Dockerfile           # Imagem para Cloud Run (gunicorn)
+cloudbuild.yaml      # Pipeline de deploy contínuo (Cloud Build -> Cloud Run)
 .dockerignore        # Exclui venv/imagens do build Docker
 .gcloudignore        # Exclui venv/imagens do upload ao Cloud Build
 ```

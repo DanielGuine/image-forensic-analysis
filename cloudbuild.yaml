@@ -1,0 +1,60 @@
+# Pipeline de deploy contínuo para o Cloud Run.
+#
+# Disparado por um trigger do Cloud Build a cada push na branch master
+# (a configuração do trigger é feita uma vez no console — veja o README).
+#
+# Passos:
+#   1. Build da imagem Docker usando o Dockerfile do repositório.
+#   2. Push da imagem para o Artifact Registry.
+#   3. Deploy da imagem no serviço do Cloud Run.
+#
+# As substituições (_REGION, _SERVICE_NAME, _REPOSITORY) podem ser sobrescritas
+# na configuração do trigger, mas já vêm com os valores padrão do projeto.
+
+substitutions:
+  _REGION: southamerica-east1
+  _SERVICE_NAME: image-forensic-analysis
+  _REPOSITORY: containers # nome do repositório no Artifact Registry
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE_NAME}:${SHORT_SHA}"
+
+steps:
+  # 1. Build da imagem a partir do Dockerfile
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE_NAME}:${SHORT_SHA}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE_NAME}:latest"
+      - "."
+
+  # 2. Push da imagem para o Artifact Registry
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - "--all-tags"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE_NAME}"
+
+  # 3. Deploy no Cloud Run
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - "${_SERVICE_NAME}"
+      - "--image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE_NAME}:${SHORT_SHA}"
+      - "--region=${_REGION}"
+      - "--platform=managed"
+      - "--memory=2Gi"
+      - "--cpu=2"
+      - "--timeout=300"
+      - "--max-instances=1" # rate limit por IP confiável sem Redis (ver README)
+      - "--allow-unauthenticated"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
