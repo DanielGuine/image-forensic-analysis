@@ -1,0 +1,33 @@
+# === Imagens: NUNCA versionar fotos no repositório ===
+# A aplicação recebe as imagens por upload (processadas em arquivos temporários
+# e descartadas). O script CLI usa as pastas abaixo localmente.
+fotos/
+fotos_teste/
+uploads/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.tif
+*.tiff
+*.webp
+*.gif
+
+# === Ambiente virtual / Python ===
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# === Ferramentas / IDE / SO ===
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# === Ambiente ===
+.env
+*.log
