@@ -252,6 +252,12 @@ def analisar():
     )
 
 
+# Identificação individual de webcam (PRNU com fingerprints cadastrados).
+from webapp.identify import create_identify_blueprint  # noqa: E402
+
+app.register_blueprint(create_identify_blueprint(limiter, RATE_LIMIT_ANALISE))
+
+
 @app.errorhandler(413)
 def too_large(_err):
     limite_mb = MAX_CONTENT_LENGTH // (1024 * 1024)

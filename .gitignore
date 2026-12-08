@@ -31,3 +31,9 @@ Thumbs.db
 # === Ambiente ===
 .env
 *.log
+
+# === PRNU: fingerprints e capturas (dados sensíveis, nunca versionar) ===
+fingerprints_private/
+*.npz
+capturas/
+dados/

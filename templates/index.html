@@ -77,6 +77,24 @@
     </section>
   </main>
 
+  <main>
+    <section class="card" id="identificar-card">
+      <h2>Identificar webcam cadastrada</h2>
+      <p class="hint">
+        Envie uma imagem JPG/JPEG ou PNG. O sistema compara com o fingerprint PRNU da webcam
+        de referência (PNG &rarr; fingerprint Direct; JPG &rarr; fingerprint JPEG). A extensão
+        não comprova a origem da imagem.
+      </p>
+      <form id="form-identificar">
+        <input type="file" id="imagem-id" name="imagem" accept=".jpg,.jpeg,.png" required />
+        <button type="submit" id="btn-identificar">Identificar</button>
+      </form>
+      <div id="identificar-erro" class="erro" hidden></div>
+      <pre id="identificar-resultado" hidden></pre>
+    </section>
+  </main>
+
   <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='identify.js') }}"></script>
 </body>
 </html>

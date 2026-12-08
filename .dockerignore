@@ -32,3 +32,10 @@ Dockerfile
 .dockerignore
 .gcloudignore
 *.log
+
+# PRNU: fingerprints fornecidos via volume/FINGERPRINT_DIR; dados locais fora da imagem
+fingerprints_private/
+*.npz
+capturas/
+dados/
+tests/
