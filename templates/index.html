@@ -3,77 +3,183 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Perícia Forense PRNU — Identificação de Sensor</title>
+  <title>Perícia Forense de Webcam — PRNU · LRD · CA</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
   <header>
-    <h1>Perícia Forense de Sensor (PRNU)</h1>
+    <h1>Perícia Forense de Webcam</h1>
     <p class="sub">
-      Verifica se uma foto de teste foi capturada pela mesma câmera das fotos de
-      calibração, usando a assinatura de ruído do sensor (PRNU).
+      Três análises independentes para identificar a câmera de origem de uma
+      imagem: ruído do sensor (PRNU), distorção da lente (LRD) e aberração
+      cromática da lente (CA). Cada uma tem seu próprio fingerprint e limiar.
     </p>
   </header>
 
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="prnu" role="tab">PRNU — Sensor</button>
+    <button class="tab" data-tab="lrd" role="tab">LRD — Distorção</button>
+    <button class="tab" data-tab="ca" role="tab">CA — Aberração</button>
+  </nav>
+
   <main>
-    <form id="form">
-      <section class="card">
-        <h2>1. Fotos de calibração</h2>
-        <p class="hint">
-          Múltiplas fotos da câmera alvo, na resolução nativa do sensor.
-        </p>
-        <label class="dropzone" id="dz-calibracao">
-          <input type="file" id="calibracao" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
-          <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
-          <ul class="file-list" id="list-calibracao"></ul>
-        </label>
-      </section>
+    <!-- ============================ PRNU ============================ -->
+    <section class="painel active" id="painel-prnu">
+      <p class="painel-desc">
+        Verifica se a imagem de teste foi capturada pelo mesmo sensor das
+        imagens de calibração, usando o padrão de ruído PRNU.
+      </p>
+      <form id="form-prnu" data-endpoint="/api/analisar" data-modo="prnu">
+        <section class="card">
+          <h2>1. Fotos de calibração</h2>
+          <p class="hint">Múltiplas fotos da câmera alvo, na resolução nativa do sensor.</p>
+          <label class="dropzone" data-dz="prnu-calibracao">
+            <input type="file" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
 
-      <section class="card">
-        <h2>2. Fotos de teste</h2>
-        <p class="hint">Uma ou mais imagens a investigar.</p>
-        <label class="dropzone" id="dz-teste">
-          <input type="file" id="teste" name="teste" accept=".jpg,.jpeg,.png" multiple hidden />
-          <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
-          <ul class="file-list" id="list-teste"></ul>
-        </label>
-      </section>
+        <section class="card">
+          <h2>2. Fotos de teste</h2>
+          <p class="hint">Uma ou mais imagens a investigar.</p>
+          <label class="dropzone" data-dz="prnu-teste">
+            <input type="file" name="teste" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
 
-      <section class="card">
-        <h2>3. Limiar de decisão (threshold)</h2>
-        <p class="hint">
-          Correlação acima do limiar &rarr; mesma câmera. Padrão do algoritmo:
-          {{ threshold_padrao }}.
-        </p>
-        <div class="threshold-row">
-          <input type="number" id="threshold" name="threshold" step="0.001" value="{{ threshold_padrao }}" />
+        <section class="card">
+          <h2>3. Limiar de decisão (threshold)</h2>
+          <p class="hint">
+            Correlação acima do limiar &rarr; mesma câmera. Padrão do algoritmo:
+            {{ threshold_prnu }}.
+          </p>
+          <div class="threshold-row">
+            <input type="number" name="threshold" step="0.001" value="{{ threshold_prnu }}" />
+          </div>
+        </section>
+
+        <button type="submit" class="btn-analisar">Analisar PRNU</button>
+      </form>
+
+      <section class="card status-card" hidden>
+        <div class="loader" hidden>
+          <div class="spinner"></div>
+          <span>Processando a perícia... isso pode levar alguns segundos.</span>
         </div>
+        <div class="erro" hidden></div>
       </section>
 
-      <button type="submit" id="btn-analisar">Analisar</button>
-    </form>
-
-    <section class="card" id="status-card" hidden>
-      <div id="loader" hidden>
-        <div class="spinner"></div>
-        <span>Processando a perícia... isso pode levar alguns segundos.</span>
-      </div>
-      <div id="erro" class="erro" hidden></div>
+      <section class="card resultado-card" hidden>
+        <h2>Resultado</h2>
+        <div class="resumo"></div>
+        <table>
+          <thead>
+            <tr><th>Arquivo</th><th>Correlação</th><th>Veredito</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
     </section>
 
-    <section class="card" id="resultado-card" hidden>
-      <h2>Resultado</h2>
-      <div class="resumo" id="resumo"></div>
-      <table id="tabela">
-        <thead>
-          <tr>
-            <th>Arquivo</th>
-            <th>Correlação</th>
-            <th>Veredito</th>
-          </tr>
-        </thead>
-        <tbody id="tabela-body"></tbody>
-      </table>
+    <!-- ============================ LRD ============================ -->
+    <section class="painel" id="painel-lrd">
+      <p class="painel-desc">
+        Estima os parâmetros de distorção da lente a partir de imagens de um
+        <strong>tabuleiro de xadrez (chessboard {{ chessboard_cols }}×{{ chessboard_rows }} cantos internos)</strong>
+        e compara a lente de teste com a cadastrada. Calibração e teste exigem o
+        mesmo padrão chessboard.
+      </p>
+      <form id="form-lrd" data-endpoint="/api/analisar_lrd" data-modo="lrd">
+        <section class="card">
+          <h2>1. Imagens de calibração (chessboard)</h2>
+          <p class="hint">≥ 3 fotos do chessboard em ângulos variados, mesma resolução.</p>
+          <label class="dropzone" data-dz="lrd-calibracao">
+            <input type="file" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
+
+        <section class="card">
+          <h2>2. Imagens de teste (chessboard)</h2>
+          <p class="hint">Novas fotos do mesmo padrão chessboard a investigar.</p>
+          <label class="dropzone" data-dz="lrd-teste">
+            <input type="file" name="teste" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
+
+        <button type="submit" class="btn-analisar">Analisar LRD</button>
+      </form>
+
+      <section class="card status-card" hidden>
+        <div class="loader" hidden>
+          <div class="spinner"></div>
+          <span>Calibrando a lente... isso pode levar alguns segundos.</span>
+        </div>
+        <div class="erro" hidden></div>
+      </section>
+
+      <section class="card resultado-card" hidden>
+        <h2>Resultado</h2>
+        <div class="resumo"></div>
+        <div class="veredito-unico"></div>
+      </section>
+    </section>
+
+    <!-- ============================ CA ============================ -->
+    <section class="painel" id="painel-ca">
+      <p class="painel-desc">
+        Mede a aberração cromática lateral (desalinhamento radial entre os canais
+        de cor) em bordas de alto contraste e compara com o fingerprint da lente.
+        Aceita fotos comuns, desde que tenham bordas suficientes.
+      </p>
+      <form id="form-ca" data-endpoint="/api/analisar_ca" data-modo="ca">
+        <section class="card">
+          <h2>1. Imagens de calibração</h2>
+          <p class="hint">Preferencialmente com bordas de alto contraste (texto, grades, objetos escuros sobre claro).</p>
+          <label class="dropzone" data-dz="ca-calibracao">
+            <input type="file" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
+
+        <section class="card">
+          <h2>2. Imagens de teste</h2>
+          <p class="hint">Uma ou mais imagens a investigar (com bordas).</p>
+          <label class="dropzone" data-dz="ca-teste">
+            <input type="file" name="teste" accept=".jpg,.jpeg,.png" multiple hidden />
+            <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
+            <ul class="file-list"></ul>
+          </label>
+        </section>
+
+        <button type="submit" class="btn-analisar">Analisar CA</button>
+      </form>
+
+      <section class="card status-card" hidden>
+        <div class="loader" hidden>
+          <div class="spinner"></div>
+          <span>Analisando a aberração cromática... isso pode levar alguns segundos.</span>
+        </div>
+        <div class="erro" hidden></div>
+      </section>
+
+      <section class="card resultado-card" hidden>
+        <h2>Resultado</h2>
+        <div class="resumo"></div>
+        <table>
+          <thead>
+            <tr><th>Arquivo</th><th>Score</th><th>Veredito</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
     </section>
   </main>
 

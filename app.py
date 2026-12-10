@@ -33,6 +33,11 @@ from analisador import (
     calculate_prnu_correlation,
 )
 
+# Analisadores complementares, independentes do PRNU. Cada um tem seu próprio
+# fingerprint, threshold e processo de comparação.
+import analisador_lrd
+import analisador_ca
+
 logger = logging.getLogger("pericia_prnu")
 logging.basicConfig(level=logging.INFO)
 
@@ -139,7 +144,12 @@ def _validar_imagem(path: str) -> None:
 
 @app.route("/")
 def index():
-    return render_template("index.html", threshold_padrao=THRESHOLD_PADRAO)
+    return render_template(
+        "index.html",
+        threshold_prnu=THRESHOLD_PADRAO,
+        chessboard_cols=analisador_lrd.CHESSBOARD_COLS,
+        chessboard_rows=analisador_lrd.CHESSBOARD_ROWS,
+    )
 
 
 @app.route("/api/analisar", methods=["POST"])
@@ -247,6 +257,154 @@ def analisar():
             "total_teste": len(testes),
             "positivos": positivos,
             "negativos": negativos,
+            "resultados": resultados,
+        }
+    )
+
+
+# ==========================================================
+# Helpers compartilhados pelos analisadores LRD e CA
+# ==========================================================
+def _coletar_uploads(tmp_dir, campo):
+    """
+    Coleta os uploads de um campo do formulário, filtra por extensão válida,
+    grava em arquivos temporários e valida cada imagem (conteúdo real + MP).
+    Devolve a lista de caminhos. Lança ValueError em caso de problema.
+    """
+    arquivos = [f for f in request.files.getlist(campo) if _has_valid_extension(f.filename)]
+    paths = []
+    for f in arquivos:
+        p = _save_temp(f, tmp_dir)
+        _validar_imagem(p)
+        paths.append(p)
+    return paths
+
+
+# ==========================================================
+# Endpoint LRD — Lens Radial Distortion (independente do PRNU)
+# ==========================================================
+@app.route("/api/analisar_lrd", methods=["POST"])
+@limiter.limit(RATE_LIMIT_ANALISE)
+def analisar_lrd():
+    with tempfile.TemporaryDirectory(prefix="lrd_") as tmp_dir:
+        try:
+            calib_paths = _coletar_uploads(tmp_dir, "calibracao")
+            test_paths = _coletar_uploads(tmp_dir, "teste")
+        except ValueError as exc:
+            return jsonify({"erro": str(exc)}), 400
+
+        if not calib_paths:
+            return jsonify({"erro": "Envie imagens de calibração do chessboard."}), 400
+        if not test_paths:
+            return jsonify({"erro": "Envie ao menos uma imagem de teste do chessboard."}), 400
+        if len(calib_paths) > MAX_CALIBRACAO or len(test_paths) > MAX_TESTE:
+            return jsonify({"erro": f"Máximo de {MAX_CALIBRACAO} imagens por categoria."}), 400
+
+        try:
+            fingerprint = analisador_lrd.build_lens_fingerprint(calib_paths)
+        except ValueError as exc:
+            return jsonify({"erro": f"Falha na calibração da lente: {exc}"}), 400
+        except Exception:
+            logger.exception("Erro ao construir fingerprint LRD")
+            return jsonify({"erro": "Erro interno ao calibrar a lente."}), 500
+
+        try:
+            # No LRD a decisão usa o conjunto de teste em bloco (precisa de >=3 vistas).
+            resultado = analisador_lrd.calculate_lrd_distance(test_paths, fingerprint)
+        except Exception:
+            logger.exception("Erro na comparação LRD")
+            return jsonify({"erro": "Erro interno ao comparar a lente."}), 500
+
+    return jsonify(
+        {
+            "algoritmo": "LRD",
+            "threshold": analisador_lrd.THRESHOLD_PADRAO,
+            "total_calibracao": len(calib_paths),
+            "total_teste": len(test_paths),
+            "erro_calibracao": fingerprint["erro_calibracao"],
+            "score": resultado["score"],
+            "erro_reprojecao_teste": resultado["erro"],
+            "veredito": resultado["veredito"],
+            "detalhe": resultado["detalhe"],
+        }
+    )
+
+
+# ==========================================================
+# Endpoint CA — Chromatic Aberration (independente do PRNU)
+# ==========================================================
+@app.route("/api/analisar_ca", methods=["POST"])
+@limiter.limit(RATE_LIMIT_ANALISE)
+def analisar_ca():
+    with tempfile.TemporaryDirectory(prefix="ca_") as tmp_dir:
+        try:
+            calib_paths = _coletar_uploads(tmp_dir, "calibracao")
+            test_paths = _coletar_uploads(tmp_dir, "teste")
+        except ValueError as exc:
+            return jsonify({"erro": str(exc)}), 400
+
+        if not calib_paths:
+            return jsonify({"erro": "Envie imagens de calibração (bordas de alto contraste)."}), 400
+        if not test_paths:
+            return jsonify({"erro": "Envie ao menos uma imagem de teste."}), 400
+        if len(calib_paths) > MAX_CALIBRACAO or len(test_paths) > MAX_TESTE:
+            return jsonify({"erro": f"Máximo de {MAX_CALIBRACAO} imagens por categoria."}), 400
+
+        try:
+            fingerprint = analisador_ca.build_ca_fingerprint(calib_paths)
+        except ValueError as exc:
+            return jsonify({"erro": f"Falha ao construir o fingerprint de CA: {exc}"}), 400
+        except Exception:
+            logger.exception("Erro ao construir fingerprint CA")
+            return jsonify({"erro": "Erro interno ao processar a calibração de CA."}), 500
+
+        resultados = []
+        positivos = 0
+        negativos = 0
+        inconclusivos = 0
+
+        for p in test_paths:
+            nome = os.path.basename(p)
+            try:
+                r = analisador_ca.calculate_ca_similarity(p, fingerprint)
+                if r["veredito"] == "POSITIVO":
+                    positivos += 1
+                elif r["veredito"] == "NEGATIVO":
+                    negativos += 1
+                else:
+                    inconclusivos += 1
+                resultados.append(
+                    {
+                        "arquivo": nome,
+                        "score": r["score"],
+                        "n_blocos": r["n_blocos"],
+                        "veredito": r["veredito"],
+                        "detalhe": r["detalhe"],
+                        "erro": None,
+                    }
+                )
+            except Exception:
+                logger.exception("Erro ao analisar imagem de teste (CA)")
+                resultados.append(
+                    {
+                        "arquivo": nome,
+                        "score": None,
+                        "n_blocos": None,
+                        "veredito": None,
+                        "detalhe": None,
+                        "erro": "erro interno ao processar esta imagem",
+                    }
+                )
+
+    return jsonify(
+        {
+            "algoritmo": "CA",
+            "threshold": analisador_ca.THRESHOLD_PADRAO,
+            "total_calibracao": len(calib_paths),
+            "total_teste": len(test_paths),
+            "positivos": positivos,
+            "negativos": negativos,
+            "inconclusivos": inconclusivos,
             "resultados": resultados,
         }
     )

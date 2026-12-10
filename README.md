@@ -27,6 +27,84 @@ algoritmo** (`analisador.py`):
 3. Se a correlação ultrapassa o **limiar** (threshold), o veredito é "mesma
    câmera"; caso contrário, "outra câmera".
 
+## Analisadores complementares (LRD e CA)
+
+Além do PRNU (ruído do sensor), o projeto inclui dois analisadores
+**independentes** que atacam a identificação pela **lente**, não pelo sensor.
+Cada um tem seu próprio fingerprint, limiar e processo de comparação, exposto
+em uma aba própria da interface e em um endpoint próprio. Nenhum deles altera o
+PRNU nem reaproveita seu limiar.
+
+Os três usam os mesmos três vereditos:
+
+- **POSITIVO** — características compatíveis com o fingerprint.
+- **NEGATIVO** — características suficientemente diferentes.
+- **INCONCLUSIVO** — informação insuficiente para uma comparação confiável.
+
+### LRD — Lens Radial Distortion (`analisador_lrd.py`)
+
+Identifica a lente pela sua **distorção geométrica** (radial `k1,k2,k3` e
+tangencial `p1,p2`), estimada por calibração com um **tabuleiro de xadrez
+(chessboard)** de dimensões conhecidas.
+
+- **Como funciona:** `cv2.findChessboardCorners` + `cv2.calibrateCamera` sobre
+  as imagens de calibração produzem os coeficientes de distorção e a matriz
+  intrínseca. O fingerprint é o vetor médio de características
+  `[k1, k2, p1, p2, k3, fx/w, fy/w]` mais a dispersão observada. Na comparação,
+  calibra-se o conjunto de teste e mede-se a distância normalizada pela
+  dispersão (z-score RMS).
+- **Parâmetros** (`analisador_lrd.py`): `CHESSBOARD_COLS=9`, `CHESSBOARD_ROWS=6`
+  (cantos internos = quadrados−1 em cada direção), `THRESHOLD_PADRAO=3.0`
+  (distância normalizada; abaixo ⇒ POSITIVO), `MAX_ERRO_REPROJECAO=1.5` px
+  (acima ⇒ INCONCLUSIVO). O fingerprint é salvo em `fingerprint_lrd.npz`.
+- **Limitações:** exige o **mesmo padrão chessboard** na calibração e no teste;
+  precisa de ≥ 3 vistas em que o tabuleiro seja detectado e de resolução
+  constante. Linhas naturalmente retas em fotos comuns **não** são usadas:
+  separar distorção de lente de perspectiva da cena sem um padrão conhecido não
+  é confiável, então esse caminho fica como limitação assumida.
+
+### CA — Chromatic Aberration (`analisador_ca.py`)
+
+Identifica a lente pela **aberração cromática lateral**: a lente amplia cada
+cor de forma ligeiramente diferente, desalinhando os canais R/G/B de forma
+**radial**, com magnitude que cresce em direção às bordas da imagem.
+
+- **Como funciona:** em blocos de **alto contraste** (energia de gradiente
+  suficiente), mede-se o deslocamento sub-pixel de R e B em relação a G via
+  correlação de fase (`cv2.phaseCorrelate`), projeta-se o deslocamento na
+  direção radial e ajusta-se `deslocamento_radial = coef · raio_normalizado`
+  para cada par (R−G, B−G). O fingerprint é a média dos coeficientes
+  `[coef_rg, coef_bg]` mais a dispersão; a comparação é a distância normalizada.
+- **Parâmetros** (`analisador_ca.py`): `THRESHOLD_PADRAO=3.0`, bloco de 32 px
+  com passo 16, `_LIMIAR_BORDA=40`, mínimo de `_MIN_BLOCOS=40` blocos válidos,
+  `_MAX_SHIFT=3` px. O fingerprint é salvo em `fingerprint_ca.npz`.
+- **Limitações:** depende da presença de **bordas suficientes** — sem elas o
+  resultado é **INCONCLUSIVO** (fotos lisas, desfocadas ou muito comprimidas).
+  O processamento interno da webcam (correção de CA, nitidez, recompressão
+  JPEG) pode atenuar ou alterar a assinatura.
+
+### Aviso forense comum aos três
+
+Características parecidas podem indicar apenas o **mesmo modelo** de câmera, e
+não necessariamente a **mesma unidade física**. Os limiares padrão (`3.0` para
+LRD e CA) são pontos de partida conservadores e devem ser **calibrados
+experimentalmente** com imagens reais de várias câmeras para equilibrar falsos
+positivos e negativos.
+
+### Uso pela interface e pela linha de comando
+
+Na web, cada analisador tem uma aba (PRNU · LRD · CA) com campos próprios de
+calibração e teste. Pelo terminal, cada script roda de forma autônoma lendo de
+pastas locais (análogo ao `analisador.py`):
+
+```bash
+# LRD: coloque os chessboards em fotos_lrd_calib/ e fotos_lrd_teste/
+python analisador_lrd.py
+
+# CA: coloque imagens com bordas em fotos_ca_calib/ e fotos_ca_teste/
+python analisador_ca.py
+```
+
 ## Requisitos
 
 - Python 3.9+ (testado com 3.12)
@@ -321,9 +399,11 @@ deixa de ser confiável. Duas saídas:
 ## Estrutura
 
 ```
-analisador.py        # Algoritmo PRNU (fonte única da verdade)
-app.py               # Backend Flask que importa e reutiliza o analisador
-templates/index.html # Interface web
+analisador.py        # Algoritmo PRNU (sensor) — fonte única da verdade
+analisador_lrd.py    # Algoritmo LRD (distorção da lente, chessboard)
+analisador_ca.py     # Algoritmo CA (aberração cromática lateral da lente)
+app.py               # Backend Flask: endpoints PRNU, LRD e CA
+templates/index.html # Interface web (abas PRNU · LRD · CA)
 static/style.css     # Estilos
 static/app.js        # Lógica de upload e exibição de resultados
 requirements.txt     # Dependências
