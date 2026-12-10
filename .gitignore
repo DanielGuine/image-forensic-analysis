@@ -3,7 +3,14 @@
 # e descartadas). O script CLI usa as pastas abaixo localmente.
 fotos/
 fotos_teste/
+fotos_lrd_calib/
+fotos_lrd_teste/
+fotos_ca_calib/
+fotos_ca_teste/
 uploads/
+
+# Fingerprints gerados localmente (não versionar)
+*.npz
 *.jpg
 *.jpeg
 *.png
