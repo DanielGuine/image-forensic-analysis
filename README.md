@@ -413,6 +413,9 @@ cloudbuild.yaml      # Pipeline de deploy contínuo (Cloud Build -> Cloud Run)
 .gcloudignore        # Exclui venv/imagens do upload ao Cloud Build
 ```
 
+## Aplicação Pública
+https://image-forensic-analysis-471008434324.southamerica-east1.run.app
+
 ## Observações forenses
 
 - As fotos de calibração devem estar na **resolução nativa** do sensor. Se a
