@@ -212,10 +212,17 @@ def carregar_fingerprint(caminho: str = "fingerprint_lrd.npz") -> dict:
     }
 
 
-def calculate_lrd_distance(test_image_paths: list[str], fingerprint: dict) -> dict:
+def calculate_lrd_distance(
+    test_image_paths: list[str],
+    fingerprint: dict,
+    threshold: float = THRESHOLD_PADRAO,
+) -> dict:
     """
     Compara os parâmetros ópticos de imagens de teste (mesmo padrão chessboard)
     com o fingerprint da lente.
+
+    O 'threshold' (distância normalizada máxima para POSITIVO) é configurável;
+    o padrão é THRESHOLD_PADRAO.
 
     Devolve um dicionário com:
       - 'score'     : distância normalizada (z-score combinado); menor = mais parecido
@@ -251,7 +258,7 @@ def calculate_lrd_distance(test_image_paths: list[str], fingerprint: dict) -> di
     z = (vetor_teste - fingerprint["media"]) / fingerprint["desvio"]
     score = float(np.sqrt(np.mean(z**2)))
 
-    veredito = "POSITIVO" if score <= THRESHOLD_PADRAO else "NEGATIVO"
+    veredito = "POSITIVO" if score <= threshold else "NEGATIVO"
     return {
         "score": score,
         "erro": params_teste["erro"],
