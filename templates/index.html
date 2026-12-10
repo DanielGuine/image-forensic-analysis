@@ -113,6 +113,17 @@
           </label>
         </section>
 
+        <section class="card">
+          <h2>3. Limiar de decisão (threshold)</h2>
+          <p class="hint">
+            Distância normalizada máxima para considerar a lente compatível
+            (score &le; limiar &rarr; POSITIVO). Padrão do algoritmo: {{ threshold_lrd }}.
+          </p>
+          <div class="threshold-row">
+            <input type="number" name="threshold" step="0.1" min="0" value="{{ threshold_lrd }}" />
+          </div>
+        </section>
+
         <button type="submit" class="btn-analisar">Analisar LRD</button>
       </form>
 
@@ -157,6 +168,17 @@
             <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
             <ul class="file-list"></ul>
           </label>
+        </section>
+
+        <section class="card">
+          <h2>3. Limiar de decisão (threshold)</h2>
+          <p class="hint">
+            Distância normalizada máxima para considerar a lente compatível
+            (score &le; limiar &rarr; POSITIVO). Padrão do algoritmo: {{ threshold_ca }}.
+          </p>
+          <div class="threshold-row">
+            <input type="number" name="threshold" step="0.1" min="0" value="{{ threshold_ca }}" />
+          </div>
         </section>
 
         <button type="submit" class="btn-analisar">Analisar CA</button>

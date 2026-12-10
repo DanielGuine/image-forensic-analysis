@@ -213,9 +213,16 @@ def carregar_fingerprint(caminho: str = "fingerprint_ca.npz") -> dict:
     }
 
 
-def calculate_ca_similarity(query_path: str, fingerprint: dict) -> dict:
+def calculate_ca_similarity(
+    query_path: str,
+    fingerprint: dict,
+    threshold: float = THRESHOLD_PADRAO,
+) -> dict:
     """
     Compara as características de CA de uma imagem de teste com o fingerprint.
+
+    O 'threshold' (distância normalizada máxima para POSITIVO) é configurável;
+    o padrão é THRESHOLD_PADRAO.
 
     Devolve um dicionário com:
       - 'score'    : distância normalizada (z-score combinado); menor = mais parecido
@@ -237,7 +244,7 @@ def calculate_ca_similarity(query_path: str, fingerprint: dict) -> dict:
     z = (vetor - fingerprint["media"]) / fingerprint["desvio"]
     score = float(np.sqrt(np.mean(z**2)))
 
-    veredito = "POSITIVO" if score <= THRESHOLD_PADRAO else "NEGATIVO"
+    veredito = "POSITIVO" if score <= threshold else "NEGATIVO"
     return {
         "score": score,
         "n_blocos": carac["n_blocos"],

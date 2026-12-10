@@ -147,6 +147,8 @@ def index():
     return render_template(
         "index.html",
         threshold_prnu=THRESHOLD_PADRAO,
+        threshold_lrd=analisador_lrd.THRESHOLD_PADRAO,
+        threshold_ca=analisador_ca.THRESHOLD_PADRAO,
         chessboard_cols=analisador_lrd.CHESSBOARD_COLS,
         chessboard_rows=analisador_lrd.CHESSBOARD_ROWS,
     )
@@ -300,6 +302,12 @@ def analisar_lrd():
         if len(calib_paths) > MAX_CALIBRACAO or len(test_paths) > MAX_TESTE:
             return jsonify({"erro": f"Máximo de {MAX_CALIBRACAO} imagens por categoria."}), 400
 
+        # Threshold vindo do formulário (fallback para o padrão do algoritmo).
+        try:
+            threshold = float(request.form.get("threshold", analisador_lrd.THRESHOLD_PADRAO))
+        except (TypeError, ValueError):
+            threshold = analisador_lrd.THRESHOLD_PADRAO
+
         try:
             fingerprint = analisador_lrd.build_lens_fingerprint(calib_paths)
         except ValueError as exc:
@@ -310,7 +318,7 @@ def analisar_lrd():
 
         try:
             # No LRD a decisão usa o conjunto de teste em bloco (precisa de >=3 vistas).
-            resultado = analisador_lrd.calculate_lrd_distance(test_paths, fingerprint)
+            resultado = analisador_lrd.calculate_lrd_distance(test_paths, fingerprint, threshold)
         except Exception:
             logger.exception("Erro na comparação LRD")
             return jsonify({"erro": "Erro interno ao comparar a lente."}), 500
@@ -318,7 +326,7 @@ def analisar_lrd():
     return jsonify(
         {
             "algoritmo": "LRD",
-            "threshold": analisador_lrd.THRESHOLD_PADRAO,
+            "threshold": threshold,
             "total_calibracao": len(calib_paths),
             "total_teste": len(test_paths),
             "erro_calibracao": fingerprint["erro_calibracao"],
@@ -350,6 +358,12 @@ def analisar_ca():
         if len(calib_paths) > MAX_CALIBRACAO or len(test_paths) > MAX_TESTE:
             return jsonify({"erro": f"Máximo de {MAX_CALIBRACAO} imagens por categoria."}), 400
 
+        # Threshold vindo do formulário (fallback para o padrão do algoritmo).
+        try:
+            threshold = float(request.form.get("threshold", analisador_ca.THRESHOLD_PADRAO))
+        except (TypeError, ValueError):
+            threshold = analisador_ca.THRESHOLD_PADRAO
+
         try:
             fingerprint = analisador_ca.build_ca_fingerprint(calib_paths)
         except ValueError as exc:
@@ -366,7 +380,7 @@ def analisar_ca():
         for p in test_paths:
             nome = os.path.basename(p)
             try:
-                r = analisador_ca.calculate_ca_similarity(p, fingerprint)
+                r = analisador_ca.calculate_ca_similarity(p, fingerprint, threshold)
                 if r["veredito"] == "POSITIVO":
                     positivos += 1
                 elif r["veredito"] == "NEGATIVO":
@@ -399,7 +413,7 @@ def analisar_ca():
     return jsonify(
         {
             "algoritmo": "CA",
-            "threshold": analisador_ca.THRESHOLD_PADRAO,
+            "threshold": threshold,
             "total_calibracao": len(calib_paths),
             "total_teste": len(test_paths),
             "positivos": positivos,
