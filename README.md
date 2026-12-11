@@ -44,24 +44,27 @@ Os três usam os mesmos três vereditos:
 ### LRD — Lens Radial Distortion (`analisador_lrd.py`)
 
 Identifica a lente pela sua **distorção geométrica** (radial `k1,k2,k3` e
-tangencial `p1,p2`), estimada por calibração com um **tabuleiro de xadrez
-(chessboard)** de dimensões conhecidas.
+tangencial `p1,p2`), estimada por calibração com um padrão **ChArUco**
+(tabuleiro de xadrez com marcadores ArUco embutidos) de dimensões conhecidas.
 
-- **Como funciona:** `cv2.findChessboardCorners` + `cv2.calibrateCamera` sobre
-  as imagens de calibração produzem os coeficientes de distorção e a matriz
-  intrínseca. O fingerprint é o vetor médio de características
-  `[k1, k2, p1, p2, k3, fx/w, fy/w]` mais a dispersão observada. Na comparação,
-  calibra-se o conjunto de teste e mede-se a distância normalizada pela
-  dispersão (z-score RMS).
-- **Parâmetros** (`analisador_lrd.py`): `CHESSBOARD_COLS=9`, `CHESSBOARD_ROWS=6`
-  (cantos internos = quadrados−1 em cada direção), `THRESHOLD_PADRAO=3.0`
+- **Como funciona:** detecta os cantos ChArUco com `cv2.aruco.CharucoDetector`
+  e calibra a lente com `cv2.calibrateCamera`, produzindo os coeficientes de
+  distorção e a matriz intrínseca. O fingerprint é o vetor médio de
+  características `[k1, k2, p1, p2, k3, fx/w, fy/w]` mais a dispersão observada.
+  Na comparação, calibra-se o conjunto de teste e mede-se a distância
+  normalizada pela dispersão (z-score RMS). O ChArUco é mais robusto que o
+  chessboard simples: tolera oclusão parcial e detecta o padrão mesmo que ele
+  apareça só em parte da imagem.
+- **Parâmetros** (`analisador_lrd.py`): padrão `CHARUCO_SQUARES_X=13` ×
+  `CHARUCO_SQUARES_Y=28` quadrados, `CHARUCO_NUM_BOARDS=3` tabuleiros,
+  dicionário `DICT_6X6_1000`, `MIN_CANTOS_POR_VISTA=12`; `THRESHOLD_PADRAO=3.0`
   (distância normalizada; abaixo ⇒ POSITIVO), `MAX_ERRO_REPROJECAO=1.5` px
   (acima ⇒ INCONCLUSIVO). O fingerprint é salvo em `fingerprint_lrd.npz`.
-- **Limitações:** exige o **mesmo padrão chessboard** na calibração e no teste;
-  precisa de ≥ 3 vistas em que o tabuleiro seja detectado e de resolução
-  constante. Linhas naturalmente retas em fotos comuns **não** são usadas:
-  separar distorção de lente de perspectiva da cena sem um padrão conhecido não
-  é confiável, então esse caminho fica como limitação assumida.
+- **Limitações:** exige o **mesmo padrão ChArUco** na calibração e no teste;
+  precisa de ≥ 3 vistas detectadas e de resolução constante. Linhas naturalmente
+  retas em fotos comuns **não** são usadas: separar distorção de lente de
+  perspectiva da cena sem um padrão conhecido não é confiável, então esse
+  caminho fica como limitação assumida.
 
 ### CA — Chromatic Aberration (`analisador_ca.py`)
 
@@ -71,13 +74,20 @@ cor de forma ligeiramente diferente, desalinhando os canais R/G/B de forma
 
 - **Como funciona:** em blocos de **alto contraste** (energia de gradiente
   suficiente), mede-se o deslocamento sub-pixel de R e B em relação a G via
-  correlação de fase (`cv2.phaseCorrelate`), projeta-se o deslocamento na
-  direção radial e ajusta-se `deslocamento_radial = coef · raio_normalizado`
-  para cada par (R−G, B−G). O fingerprint é a média dos coeficientes
-  `[coef_rg, coef_bg]` mais a dispersão; a comparação é a distância normalizada.
-- **Parâmetros** (`analisador_ca.py`): `THRESHOLD_PADRAO=3.0`, bloco de 32 px
-  com passo 16, `_LIMIAR_BORDA=40`, mínimo de `_MIN_BLOCOS=40` blocos válidos,
-  `_MAX_SHIFT=3` px. O fingerprint é salvo em `fingerprint_ca.npz`.
+  correlação de fase (`cv2.phaseCorrelate`). Extraem-se duas informações por
+  par de canais: o **deslocamento global** (dx, dy) entre canais — o
+  desalinhamento fixo do sensor/ISP, a característica mais discriminativa — e o
+  **coeficiente radial** do ajuste `deslocamento_radial = coef · raio`. O vetor
+  de características tem 6 dimensões `[dx_rg, dy_rg, dx_bg, dy_bg, coef_rg,
+  coef_bg]`. O fingerprint guarda a média e uma **matriz de precisão**
+  (inversa da covariância com *shrinkage* para a diagonal, estável com poucas
+  imagens); a comparação usa **distância de Mahalanobis** normalizada pelo nº
+  de dimensões.
+- **Parâmetros** (`analisador_ca.py`): `THRESHOLD_PADRAO=1.5` (calibrado
+  experimentalmente — imagens da mesma câmera ficam em torno de 1.0), bloco de
+  32 px com passo 16, `_LIMIAR_BORDA=40`, mínimo de `_MIN_BLOCOS=40` blocos
+  válidos por imagem, `_MAX_SHIFT=3` px, e **mínimo de 5 imagens** de
+  calibração válidas. O fingerprint é salvo em `fingerprint_ca.npz`.
 - **Limitações:** depende da presença de **bordas suficientes** — sem elas o
   resultado é **INCONCLUSIVO** (fotos lisas, desfocadas ou muito comprimidas).
   O processamento interno da webcam (correção de CA, nitidez, recompressão
@@ -87,22 +97,25 @@ cor de forma ligeiramente diferente, desalinhando os canais R/G/B de forma
 
 Características parecidas podem indicar apenas o **mesmo modelo** de câmera, e
 não necessariamente a **mesma unidade física**. Os limiares padrão (`3.0` para
-LRD e CA) são pontos de partida conservadores e devem ser **calibrados
-experimentalmente** com imagens reais de várias câmeras para equilibrar falsos
-positivos e negativos.
+LRD e `1.5` para CA) devem ser **calibrados experimentalmente** com imagens
+reais de várias câmeras para equilibrar falsos positivos e negativos. Na
+interface, o limiar de cada analisador é editável por análise.
 
 ### Uso pela interface e pela linha de comando
 
 Na web, cada analisador tem uma aba (PRNU · LRD · CA) com campos próprios de
-calibração e teste. Pelo terminal, cada script roda de forma autônoma lendo de
-pastas locais (análogo ao `analisador.py`):
+calibração e teste, e um limiar editável. O uso principal é pela interface.
+
+Os scripts também rodam de forma autônoma pelo terminal, cada um com seu próprio
+bloco de execução:
 
 ```bash
-# LRD: coloque os chessboards em fotos_lrd_calib/ e fotos_lrd_teste/
-python analisador_lrd.py
-
-# CA: coloque imagens com bordas em fotos_ca_calib/ e fotos_ca_teste/
+# CA: coloque imagens de calibração em fotos/ e de teste em fotos_teste/
 python analisador_ca.py
+
+# LRD: espera o dataset ChArUco em net-2-base/data/<ID_DISPOSITIVO>/...
+#      (cadastra com metade das imagens de cada câmera e compara com a outra metade)
+python analisador_lrd.py
 ```
 
 ## Requisitos
@@ -400,7 +413,7 @@ deixa de ser confiável. Duas saídas:
 
 ```
 analisador.py        # Algoritmo PRNU (sensor) — fonte única da verdade
-analisador_lrd.py    # Algoritmo LRD (distorção da lente, chessboard)
+analisador_lrd.py    # Algoritmo LRD (distorção da lente, padrão ChArUco)
 analisador_ca.py     # Algoritmo CA (aberração cromática lateral da lente)
 app.py               # Backend Flask: endpoints PRNU, LRD e CA
 templates/index.html # Interface web (abas PRNU · LRD · CA)

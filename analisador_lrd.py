@@ -10,7 +10,7 @@ import numpy as np
 # de xadrez (chessboard) de dimensões conhecidas.
 #
 # Fluxo (análogo ao analisador.py / PRNU):
-#   1. Recebe imagens de calibração contendo o chessboard.
+#   1. Recebe imagens de calibração contendo o(s) tabuleiro(s) ChArUco.
 #   2. Extrai os parâmetros ópticos de cada imagem (cv2.calibrateCamera).
 #   3. Constrói um fingerprint (parâmetros médios + dispersão + erro de reprojeção).
 #   4. Recebe imagens de teste (mesmo padrão de calibração).
@@ -23,10 +23,20 @@ import numpy as np
 
 EXTENSOES_VALIDAS = (".jpg", ".jpeg", ".png")
 
-# Dimensão interna do tabuleiro: número de CANTOS internos (colunas x linhas),
-# que é (quadrados - 1) em cada direção. Um tabuleiro 10x7 quadrados => 9x6 cantos.
-CHESSBOARD_COLS = 9
-CHESSBOARD_ROWS = 6
+# Parâmetros do padrão ChArUco (dataset net-2-base, network_specification_file.yaml):
+#   type: charuco | squaresX: 13 | squaresY: 28 | squareLength: 300 | markerLength: 150
+#   numberBoards: 3 | arcCode: 11 (=> cv2.aruco.DICT_6X6_1000)
+# Os 3 tabuleiros usam IDs de marcadores sequenciais (board k => ids k*N .. (k+1)*N-1,
+# com N = squaresX*squaresY/2 marcadores por tabuleiro).
+CHARUCO_SQUARES_X = 13
+CHARUCO_SQUARES_Y = 28
+CHARUCO_SQUARE_LENGTH = 1.0   # unidade = "quadrado" (a escala não afeta a distorção)
+CHARUCO_MARKER_LENGTH = 150 / 300  # razão marcador/quadrado do YAML
+CHARUCO_NUM_BOARDS = 3
+CHARUCO_DICIONARIO = cv2.aruco.DICT_6X6_1000
+
+# Mínimo de cantos ChArUco por vista para ela ser usada na calibração.
+MIN_CANTOS_POR_VISTA = 12
 
 # Threshold da distância normalizada (z-score combinado dos parâmetros de lente).
 # Abaixo => parâmetros compatíveis (POSITIVO); acima => diferentes (NEGATIVO).
@@ -43,32 +53,60 @@ MAX_ERRO_REPROJECAO = 1.5
 _N_DISTORCAO = 5
 
 
-def _detectar_cantos(gray: np.ndarray):
-    """
-    Procura os cantos internos do chessboard em uma imagem em escala de cinza.
-    Devolve (sucesso, cantos_refinados) — cantos em precisão sub-pixel.
-    """
-    flags = cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE
-    ok, corners = cv2.findChessboardCorners(
-        gray, (CHESSBOARD_COLS, CHESSBOARD_ROWS), flags
-    )
-    if not ok:
-        return False, None
+def _criar_detectores() -> list:
+    """Cria um CharucoDetector por tabuleiro (cada um com sua faixa de IDs)."""
+    dicionario = cv2.aruco.getPredefinedDictionary(CHARUCO_DICIONARIO)
+    n_marcadores = (CHARUCO_SQUARES_X * CHARUCO_SQUARES_Y) // 2
+    detectores = []
+    for k in range(CHARUCO_NUM_BOARDS):
+        ids = np.arange(k * n_marcadores, (k + 1) * n_marcadores, dtype=np.int32)
+        board = cv2.aruco.CharucoBoard(
+            (CHARUCO_SQUARES_X, CHARUCO_SQUARES_Y),
+            CHARUCO_SQUARE_LENGTH,
+            CHARUCO_MARKER_LENGTH,
+            dicionario,
+            ids,
+        )
+        detectores.append((board, cv2.aruco.CharucoDetector(board)))
+    return detectores
 
-    # Refinamento sub-pixel para estimativas de distorção mais estáveis.
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-    corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
-    return True, corners
+
+def _detectar_vistas(gray: np.ndarray, detectores: list) -> list:
+    """
+    Detecta os cantos ChArUco em uma imagem em escala de cinza.
+    Devolve uma lista de (pontos_objeto Nx3, pontos_imagem Nx1x2), uma por
+    tabuleiro detectado com cantos suficientes. Os cantos ChArUco já saem
+    refinados em sub-pixel; ao contrário do chessboard, o padrão pode estar
+    apenas parcialmente visível.
+    """
+    vistas = []
+    for board, detector in detectores:
+        corners, ids, _mc, _mi = detector.detectBoard(gray)
+        if corners is None or ids is None or len(ids) < MIN_CANTOS_POR_VISTA:
+            continue
+        obj_pts, img_pts = board.matchImagePoints(corners, ids)
+        obj_pts = np.asarray(obj_pts, np.float32).reshape(-1, 3)
+        img_pts = np.asarray(img_pts, np.float32).reshape(-1, 1, 2)
+        if len(obj_pts) < MIN_CANTOS_POR_VISTA:
+            continue
+        vistas.append((obj_pts, img_pts))
+    return vistas
 
 
-def _pontos_objeto() -> np.ndarray:
+_CACHE_DETECCAO = {}  # caminho -> (tamanho, vistas); evita redetectar a mesma imagem
+
+
+def limpar_cache() -> None:
     """
-    Coordenadas 3D dos cantos do tabuleiro em um plano (z=0), em unidades de
-    "quadrado". A escala é irrelevante para a distorção (adimensional).
+    Esvazia o cache de detecção ChArUco.
+
+    O cache acelera a calibração quando a mesma imagem é reprocessada em
+    sub-lotes dentro de uma execução. Na aplicação web, cada requisição usa
+    arquivos temporários com caminhos novos; chamar esta função ao fim de cada
+    análise evita que o cache cresça indefinidamente (vazamento de memória) e
+    descarta referências a arquivos já removidos.
     """
-    objp = np.zeros((CHESSBOARD_COLS * CHESSBOARD_ROWS, 3), np.float32)
-    objp[:, :2] = np.mgrid[0:CHESSBOARD_COLS, 0:CHESSBOARD_ROWS].T.reshape(-1, 2)
-    return objp
+    _CACHE_DETECCAO.clear()
 
 
 def extrair_parametros_opticos(image_paths: list[str]) -> dict:
@@ -80,42 +118,47 @@ def extrair_parametros_opticos(image_paths: list[str]) -> dict:
       - 'dist'      : coeficientes de distorção [k1, k2, p1, p2, k3]
       - 'fx', 'fy'  : distâncias focais (pixels)
       - 'erro'      : erro de reprojeção médio (pixels)
-      - 'n_imagens' : nº de imagens em que o chessboard foi detectado
+      - 'n_imagens' : nº de vistas (imagem x tabuleiro) ChArUco detectadas
       - 'resolucao' : (largura, altura) usada na calibração
     """
     if not image_paths:
         raise ValueError("Nenhuma imagem de calibração foi fornecida.")
 
-    objp = _pontos_objeto()
+    detectores = _criar_detectores()
     obj_points = []  # pontos 3D no mundo
     img_points = []  # pontos 2D detectados
     tamanho = None   # (w, h)
 
     for path in image_paths:
-        img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-        if img is None:
-            raise ValueError(f"Não foi possível abrir a imagem: {path}")
+        if path not in _CACHE_DETECCAO:
+            img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                raise ValueError(f"Não foi possível abrir a imagem: {path}")
+            _CACHE_DETECCAO[path] = (
+                (img.shape[1], img.shape[0]),
+                _detectar_vistas(img, detectores),
+            )
+        tam, vistas = _CACHE_DETECCAO[path]
 
         if tamanho is None:
-            tamanho = (img.shape[1], img.shape[0])
-        elif (img.shape[1], img.shape[0]) != tamanho:
+            tamanho = tam
+        elif tam != tamanho:
             # A calibração exige resolução constante; a geometria depende disso.
             raise ValueError(
                 f"Dimensões incompatíveis em '{os.path.basename(path)}' "
-                f"({(img.shape[1], img.shape[0])} vs {tamanho}). "
+                f"({tam} vs {tamanho}). "
                 "Todas as imagens devem ter a mesma resolução."
             )
 
-        ok, corners = _detectar_cantos(img)
-        if ok:
-            obj_points.append(objp)
-            img_points.append(corners)
+        for obj_pts, img_pts in vistas:
+            obj_points.append(obj_pts)
+            img_points.append(img_pts)
 
     if len(img_points) < 3:
         # Calibração confiável exige múltiplas vistas do padrão.
         raise ValueError(
-            f"Chessboard {CHESSBOARD_COLS}x{CHESSBOARD_ROWS} detectado em apenas "
-            f"{len(img_points)} imagem(ns); são necessárias ao menos 3."
+            f"ChArUco {CHARUCO_SQUARES_X}x{CHARUCO_SQUARES_Y} detectado em apenas "
+            f"{len(img_points)} vista(s); são necessárias ao menos 3."
         )
 
     erro, mtx, dist, _rvecs, _tvecs = cv2.calibrateCamera(
@@ -218,7 +261,7 @@ def calculate_lrd_distance(
     threshold: float = THRESHOLD_PADRAO,
 ) -> dict:
     """
-    Compara os parâmetros ópticos de imagens de teste (mesmo padrão chessboard)
+    Compara os parâmetros ópticos de imagens de teste (mesmo padrão ChArUco)
     com o fingerprint da lente.
 
     O 'threshold' (distância normalizada máxima para POSITIVO) é configurável;
@@ -233,7 +276,7 @@ def calculate_lrd_distance(
     try:
         params_teste = extrair_parametros_opticos(test_image_paths)
     except ValueError as exc:
-        # Sem chessboard detectável o bastante: não dá para decidir.
+        # Sem ChArUco detectável o bastante: não dá para decidir.
         return {
             "score": None,
             "erro": None,
@@ -268,53 +311,54 @@ def calculate_lrd_distance(
 
 
 # ==========================================================
-# Exemplo de Execução (lê imagens de pastas locais)
+# Exemplo de Execução — dataset net-2-base
 # ==========================================================
+# Estrutura: net-2-base/data/<ID_DISPOSITIVO>/external/image_XXXXX.png (20 por câmera).
+# Para cada câmera: fingerprint com as 10 primeiras imagens; teste com as 10
+# restantes dela (esperado POSITIVO) e contra as demais câmeras (esperado NEGATIVO).
 if __name__ == "__main__":
-    pasta_calibracao = "fotos_lrd_calib"
-    pasta_testes = "fotos_lrd_teste"
+    pasta_base = os.path.join("net-2-base", "data")
 
     try:
-        for pasta in (pasta_calibracao, pasta_testes):
-            if not os.path.exists(pasta):
-                os.makedirs(pasta)
-                print(f"[!] Pasta '{pasta}/' criada. Adicione as imagens do chessboard nela.")
-
-        calibration_files = sorted(
-            os.path.join(pasta_calibracao, f)
-            for f in os.listdir(pasta_calibracao)
-            if f.lower().endswith(EXTENSOES_VALIDAS)
-        )
-        test_files = sorted(
-            os.path.join(pasta_testes, f)
-            for f in os.listdir(pasta_testes)
-            if f.lower().endswith(EXTENSOES_VALIDAS)
-        )
-
-        if not calibration_files:
-            print(f"[!] Nenhuma imagem de calibração em '{pasta_calibracao}/'.")
-            raise SystemExit()
-        if not test_files:
-            print(f"[!] Nenhuma imagem de teste em '{pasta_testes}/'.")
+        if not os.path.isdir(pasta_base):
+            print(f"[!] Pasta '{pasta_base}' não encontrada.")
             raise SystemExit()
 
-        print(f"[+] Calibrando a lente com {len(calibration_files)} imagens...")
-        fingerprint = build_lens_fingerprint(calibration_files)
-        salvar_fingerprint(fingerprint)
-        print(
-            f"    Erro de reprojeção da calibração: {fingerprint['erro_calibracao']:.4f} px | "
-            f"fingerprint salvo em fingerprint_lrd.npz"
-        )
+        dispositivos = {}
+        for disp in sorted(os.listdir(pasta_base)):
+            arquivos = sorted(
+                os.path.join(root, f)
+                for root, _, files in os.walk(os.path.join(pasta_base, disp))
+                for f in files
+                if f.lower().endswith(EXTENSOES_VALIDAS)
+            )
+            if arquivos:
+                dispositivos[disp] = arquivos
 
-        print(f"\n[+] Comparando {len(test_files)} imagem(ns) de teste (Limiar: {THRESHOLD_PADRAO}):")
+        fingerprints = {}
+        for disp, arqs in dispositivos.items():
+            metade = len(arqs) // 2
+            try:
+                fingerprints[disp] = build_lens_fingerprint(arqs[:metade])
+                print(
+                    f"[+] {disp}: {fingerprints[disp]['n_imagens']} vistas | "
+                    f"erro calibração {fingerprints[disp]['erro_calibracao']:.4f} px"
+                )
+            except ValueError as exc:
+                print(f"[!] {disp}: {exc}")
+
+        print(f"\n[+] Comparações (Limiar: {THRESHOLD_PADRAO}):")
         print("-" * 80)
-        resultado = calculate_lrd_distance(test_files, fingerprint)
-        if resultado["score"] is not None:
-            print(f"    Score (distância normalizada): {resultado['score']:.4f}")
-            print(f"    Erro de reprojeção do teste:   {resultado['erro']:.4f} px")
-        print(f"    VEREDITO: {resultado['veredito']}")
-        if resultado["detalhe"]:
-            print(f"    Detalhe:  {resultado['detalhe']}")
+        for ref, fp in fingerprints.items():
+            for disp, arqs in dispositivos.items():
+                teste = arqs[len(arqs) // 2:]
+                r = calculate_lrd_distance(teste, fp)
+                esperado = "POSITIVO" if disp == ref else "NEGATIVO"
+                score = f"{r['score']:.3f}" if r["score"] is not None else "  -  "
+                print(
+                    f"  fingerprint {ref} x teste {disp}: score={score} "
+                    f"-> {r['veredito']} (esperado {esperado})"
+                )
         print("-" * 80)
 
     except Exception as e:
