@@ -350,12 +350,12 @@ A aplicação foi endurecida para ficar exposta publicamente. Defesas ativas:
 - **Validação de conteúdo, não só de extensão.** Cada upload é decodificado
   com OpenCV; arquivos que não são imagens reais (ou estão corrompidos) são
   rejeitados com mensagem segura.
-- **Teto de resolução** por imagem (`MAX_MEGAPIXELS`, padrão 48 MP) para evitar
+- **Teto de resolução** por imagem (`MAX_MEGAPIXELS`, padrão 120 MP) para evitar
   que imagens gigantes estourem a memória do worker.
 - **Limite de quantidade** de arquivos por requisição (`MAX_CALIBRACAO` e
-  `MAX_TESTE`, padrão 30 cada).
+  `MAX_TESTE`, padrão 200 cada).
 - **Limite de tamanho** do corpo da requisição (`MAX_CONTENT_LENGTH_MB`,
-  padrão 60 MB) — devolve HTTP 413 se excedido.
+  padrão 500 MB) — devolve HTTP 413 se excedido.
 - **Rate limiting por IP** (`RATE_LIMIT_ANALISE`, padrão `10 per minute`) —
   devolve HTTP 429 se excedido.
 - **Mensagens de erro sem vazamento**: detalhes internos vão para o log do

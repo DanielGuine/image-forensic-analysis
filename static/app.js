@@ -1,7 +1,7 @@
 "use strict";
 
 // Teto de arquivos por categoria (espelha o MAX_CALIBRACAO/MAX_TESTE do backend).
-const MAX_ARQUIVOS = 30;
+const MAX_ARQUIVOS = 200;
 
 // ===================== Navegação por abas =====================
 const tabs = document.querySelectorAll(".tab");
