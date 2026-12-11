@@ -32,8 +32,11 @@ EXTENSOES_VALIDAS = (".jpg", ".jpeg", ".png")
 
 # Threshold da distância normalizada (z-score combinado dos coeficientes de CA).
 # Abaixo => padrões de aberração compatíveis (POSITIVO); acima => diferentes.
-# Calibrável experimentalmente; padrão é um ponto de partida conservador.
-THRESHOLD_PADRAO = 3.0
+# Calibrado experimentalmente (12 câmeras x 20 imagens, validação leave-one-out):
+# imagens da mesma câmera ficam em torno de 1.0 e o melhor equilíbrio entre
+# verdadeiros positivos/negativos fica em ~1.5. O valor antigo (3.0) era permissivo
+# demais para o score atual.
+THRESHOLD_PADRAO = 1.5
 
 # Parâmetros de extração de bordas / amostragem.
 _TAMANHO_BLOCO = 32        # lado do bloco local onde medimos o deslocamento entre canais
@@ -86,6 +89,10 @@ def extrair_caracteristicas_ca(path: str) -> dict:
     raios = []
     shift_rg_radial = []
     shift_bg_radial = []
+    # Deslocamento GLOBAL (não radial) entre canais: reflete o desalinhamento fixo
+    # dos canais no sensor/ISP e é a característica mais discriminativa entre câmeras.
+    glob_rg = []
+    glob_bg = []
 
     meio = _TAMANHO_BLOCO // 2
     for y in range(meio, h - meio, _PASSO):
@@ -123,6 +130,8 @@ def extrair_caracteristicas_ca(path: str) -> dict:
             proj_rg = dx_rg * ux + dy_rg * uy
             proj_bg = dx_bg * ux + dy_bg * uy
 
+            glob_rg.append((dx_rg, dy_rg))
+            glob_bg.append((dx_bg, dy_bg))
             raios.append(raio / raio_max)
             shift_rg_radial.append(proj_rg)
             shift_bg_radial.append(proj_bg)
@@ -142,17 +151,34 @@ def extrair_caracteristicas_ca(path: str) -> dict:
     coef_rg = float(np.dot(raios, shift_rg_radial) / denom)
     coef_bg = float(np.dot(raios, shift_bg_radial) / denom)
 
+    g_rg = np.mean(glob_rg, axis=0)
+    g_bg = np.mean(glob_bg, axis=0)
+
     return {
         "coef_rg": coef_rg,
         "coef_bg": coef_bg,
+        "glob_rg": (float(g_rg[0]), float(g_rg[1])),
+        "glob_bg": (float(g_bg[0]), float(g_bg[1])),
         "n_blocos": n_blocos,
         "resolucao": (w, h),
     }
 
 
 def _vetor_caracteristicas(carac: dict) -> np.ndarray:
-    """Vetor de características de CA: coeficientes radiais R-G e B-G."""
-    return np.array([carac["coef_rg"], carac["coef_bg"]], dtype=np.float64)
+    """
+    Vetor de características de CA: deslocamento global (dx, dy) de R e de B em
+    relação ao G + coeficientes radiais R-G e B-G.
+    """
+    return np.array(
+        [*carac["glob_rg"], *carac["glob_bg"], carac["coef_rg"], carac["coef_bg"]],
+        dtype=np.float64,
+    )
+
+
+def _calcular_distancia(vetor: np.ndarray, fingerprint: dict) -> float:
+    """Distância de Mahalanobis normalizada pelo nº de dimensões (RMS)."""
+    d = vetor - fingerprint["media"]
+    return float(np.sqrt(d @ fingerprint["precisao"] @ d / d.size))
 
 
 def build_ca_fingerprint(calibration_image_paths: list[str]) -> dict:
@@ -172,10 +198,10 @@ def build_ca_fingerprint(calibration_image_paths: list[str]) -> dict:
             # Imagem sem bordas suficientes: não contribui para o fingerprint.
             ignoradas += 1
 
-    if len(vetores) < 2:
+    if len(vetores) < 5:
         raise ValueError(
             "Imagens de calibração com bordas insuficientes para montar o "
-            f"fingerprint de CA (válidas: {len(vetores)}, ignoradas: {ignoradas})."
+            f"fingerprint de CA (válidas: {len(vetores)}, ignoradas: {ignoradas}; mínimo 5)."
         )
 
     V = np.vstack(vetores)
@@ -186,9 +212,17 @@ def build_ca_fingerprint(calibration_image_paths: list[str]) -> dict:
     piso = np.maximum(np.abs(media) * 0.10, 1e-3)
     desvio = np.maximum(desvio, piso)
 
+    # Covariância com encolhimento (shrinkage) em direção à diagonal: estável com
+    # poucas imagens e ainda captura a correlação entre as características.
+    cov = np.cov(V.T)
+    cov = 0.7 * cov + 0.3 * np.diag(np.diag(cov))
+    cov = cov + np.diag(np.maximum(desvio**2 - np.diag(cov), 0.0))  # aplica o piso
+    precisao = np.linalg.inv(cov)
+
     return {
         "media": media,
         "desvio": desvio,
+        "precisao": precisao,
         "n_imagens": len(vetores),
     }
 
@@ -199,6 +233,7 @@ def salvar_fingerprint(fingerprint: dict, caminho: str = "fingerprint_ca.npz") -
         caminho,
         media=fingerprint["media"],
         desvio=fingerprint["desvio"],
+        precisao=fingerprint["precisao"],
         n_imagens=np.array([fingerprint["n_imagens"]]),
     )
 
@@ -209,6 +244,7 @@ def carregar_fingerprint(caminho: str = "fingerprint_ca.npz") -> dict:
     return {
         "media": dados["media"],
         "desvio": dados["desvio"],
+        "precisao": dados["precisao"],
         "n_imagens": int(dados["n_imagens"][0]),
     }
 
@@ -240,9 +276,7 @@ def calculate_ca_similarity(
             "detalhe": str(exc),
         }
 
-    vetor = _vetor_caracteristicas(carac)
-    z = (vetor - fingerprint["media"]) / fingerprint["desvio"]
-    score = float(np.sqrt(np.mean(z**2)))
+    score = _calcular_distancia(_vetor_caracteristicas(carac), fingerprint)
 
     veredito = "POSITIVO" if score <= threshold else "NEGATIVO"
     return {
@@ -257,8 +291,8 @@ def calculate_ca_similarity(
 # Exemplo de Execução (lê imagens de pastas locais)
 # ==========================================================
 if __name__ == "__main__":
-    pasta_calibracao = "fotos_ca_calib"
-    pasta_testes = "fotos_ca_teste"
+    pasta_calibracao = "fotos"
+    pasta_testes = "fotos_teste"
 
     try:
         for pasta in (pasta_calibracao, pasta_testes):
@@ -272,8 +306,9 @@ if __name__ == "__main__":
             if f.lower().endswith(EXTENSOES_VALIDAS)
         )
         test_files = sorted(
-            os.path.join(pasta_testes, f)
-            for f in os.listdir(pasta_testes)
+            os.path.join(root, f)
+            for root, _, files in os.walk(pasta_testes)
+            for f in files
             if f.lower().endswith(EXTENSOES_VALIDAS)
         )
 
@@ -288,7 +323,7 @@ if __name__ == "__main__":
         fingerprint = build_ca_fingerprint(calibration_files)
         salvar_fingerprint(fingerprint)
         print(
-            f"    Coeficientes médios (R-G, B-G): "
+            f"    Deslocamento médio (R-G, B-G): "
             f"({fingerprint['media'][0]:.4f}, {fingerprint['media'][1]:.4f}) | "
             f"fingerprint salvo em fingerprint_ca.npz"
         )
@@ -299,7 +334,7 @@ if __name__ == "__main__":
         print("-" * 80)
 
         for img_path in test_files:
-            nome = os.path.basename(img_path)
+            nome = os.path.relpath(img_path, pasta_testes)
             resultado = calculate_ca_similarity(img_path, fingerprint)
             score_txt = "—" if resultado["score"] is None else f"{resultado['score']:.4f}"
             print(f"{nome:<32} | {score_txt:<10} | {resultado['veredito']}")

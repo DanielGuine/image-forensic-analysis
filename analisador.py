@@ -137,15 +137,16 @@ if __name__ == "__main__":
             if f.lower().endswith(extensoes_validas)
         ])
 
-        # 2. Carrega todas as imagens da pasta de testes
+        # 2. Carrega todas as imagens da pasta de testes (incluindo subpastas)
         if not os.path.exists(pasta_testes):
             os.makedirs(pasta_testes)
             print(f"[!] Pasta '{pasta_testes}/' criada. Adicione as imagens de teste nela e rode novamente.")
             exit()
 
         test_files = sorted([
-            os.path.join(pasta_testes, f)
-            for f in os.listdir(pasta_testes)
+            os.path.join(root, f)
+            for root, _, files in os.walk(pasta_testes)
+            for f in files
             if f.lower().endswith(extensoes_validas)
         ])
 
@@ -167,7 +168,7 @@ if __name__ == "__main__":
 
         # 3. Itera sobre todas as imagens da pasta de testes
         for img_path in test_files:
-            nome_arquivo = os.path.basename(img_path)
+            nome_arquivo = os.path.relpath(img_path, pasta_testes)
             try:
                 corr = calculate_prnu_correlation(img_path, fingerprint)
 

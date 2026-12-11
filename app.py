@@ -149,8 +149,9 @@ def index():
         threshold_prnu=THRESHOLD_PADRAO,
         threshold_lrd=analisador_lrd.THRESHOLD_PADRAO,
         threshold_ca=analisador_ca.THRESHOLD_PADRAO,
-        chessboard_cols=analisador_lrd.CHESSBOARD_COLS,
-        chessboard_rows=analisador_lrd.CHESSBOARD_ROWS,
+        charuco_squares_x=analisador_lrd.CHARUCO_SQUARES_X,
+        charuco_squares_y=analisador_lrd.CHARUCO_SQUARES_Y,
+        charuco_num_boards=analisador_lrd.CHARUCO_NUM_BOARDS,
     )
 
 
@@ -308,20 +309,25 @@ def analisar_lrd():
         except (TypeError, ValueError):
             threshold = analisador_lrd.THRESHOLD_PADRAO
 
+        # O cache de detecção do LRD é por processo; limpamos ao fim da
+        # requisição (sucesso ou erro) porque os caminhos são temporários.
         try:
-            fingerprint = analisador_lrd.build_lens_fingerprint(calib_paths)
-        except ValueError as exc:
-            return jsonify({"erro": f"Falha na calibração da lente: {exc}"}), 400
-        except Exception:
-            logger.exception("Erro ao construir fingerprint LRD")
-            return jsonify({"erro": "Erro interno ao calibrar a lente."}), 500
+            try:
+                fingerprint = analisador_lrd.build_lens_fingerprint(calib_paths)
+            except ValueError as exc:
+                return jsonify({"erro": f"Falha na calibração da lente: {exc}"}), 400
+            except Exception:
+                logger.exception("Erro ao construir fingerprint LRD")
+                return jsonify({"erro": "Erro interno ao calibrar a lente."}), 500
 
-        try:
-            # No LRD a decisão usa o conjunto de teste em bloco (precisa de >=3 vistas).
-            resultado = analisador_lrd.calculate_lrd_distance(test_paths, fingerprint, threshold)
-        except Exception:
-            logger.exception("Erro na comparação LRD")
-            return jsonify({"erro": "Erro interno ao comparar a lente."}), 500
+            try:
+                # No LRD a decisão usa o conjunto de teste em bloco (precisa de >=3 vistas).
+                resultado = analisador_lrd.calculate_lrd_distance(test_paths, fingerprint, threshold)
+            except Exception:
+                logger.exception("Erro na comparação LRD")
+                return jsonify({"erro": "Erro interno ao comparar a lente."}), 500
+        finally:
+            analisador_lrd.limpar_cache()
 
     return jsonify(
         {

@@ -88,14 +88,14 @@
     <section class="painel" id="painel-lrd">
       <p class="painel-desc">
         Estima os parâmetros de distorção da lente a partir de imagens de um
-        <strong>tabuleiro de xadrez (chessboard {{ chessboard_cols }}×{{ chessboard_rows }} cantos internos)</strong>
+        padrão <strong>ChArUco ({{ charuco_squares_x }}×{{ charuco_squares_y }} quadrados, {{ charuco_num_boards }} tabuleiros)</strong>
         e compara a lente de teste com a cadastrada. Calibração e teste exigem o
-        mesmo padrão chessboard.
+        mesmo padrão ChArUco.
       </p>
       <form id="form-lrd" data-endpoint="/api/analisar_lrd" data-modo="lrd">
         <section class="card">
-          <h2>1. Imagens de calibração (chessboard)</h2>
-          <p class="hint">≥ 3 fotos do chessboard em ângulos variados, mesma resolução.</p>
+          <h2>1. Imagens de calibração (ChArUco)</h2>
+          <p class="hint">≥ 3 fotos do padrão ChArUco em ângulos variados, mesma resolução.</p>
           <label class="dropzone" data-dz="lrd-calibracao">
             <input type="file" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
             <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
@@ -104,8 +104,8 @@
         </section>
 
         <section class="card">
-          <h2>2. Imagens de teste (chessboard)</h2>
-          <p class="hint">Novas fotos do mesmo padrão chessboard a investigar.</p>
+          <h2>2. Imagens de teste (ChArUco)</h2>
+          <p class="hint">Novas fotos do mesmo padrão ChArUco a investigar.</p>
           <label class="dropzone" data-dz="lrd-teste">
             <input type="file" name="teste" accept=".jpg,.jpeg,.png" multiple hidden />
             <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
@@ -152,7 +152,7 @@
       <form id="form-ca" data-endpoint="/api/analisar_ca" data-modo="ca">
         <section class="card">
           <h2>1. Imagens de calibração</h2>
-          <p class="hint">Preferencialmente com bordas de alto contraste (texto, grades, objetos escuros sobre claro).</p>
+          <p class="hint">≥ 5 imagens com bordas de alto contraste (texto, grades, objetos escuros sobre claro).</p>
           <label class="dropzone" data-dz="ca-calibracao">
             <input type="file" name="calibracao" accept=".jpg,.jpeg,.png" multiple hidden />
             <span class="dz-text">Arraste as imagens aqui ou clique para selecionar</span>
