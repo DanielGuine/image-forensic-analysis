@@ -31,5 +31,5 @@ EXPOSE 8080
 #   com vários workers o limite por IP deixaria de ser confiável. Para escalar
 #   com mais workers, configure RATELIMIT_STORAGE_URI (Redis) — veja o README.
 # - 8 threads para absorver uploads concorrentes com um único worker
-# - timeout alto: a perícia PRNU pode levar dezenas de segundos com muitas imagens
-CMD exec gunicorn --bind "0.0.0.0:${PORT}" --workers 1 --threads 8 --timeout 300 app:app
+# - timeout alto: com muitas imagens a perícia (sobretudo CA) pode levar minutos
+CMD exec gunicorn --bind "0.0.0.0:${PORT}" --workers 1 --threads 8 --timeout 600 app:app

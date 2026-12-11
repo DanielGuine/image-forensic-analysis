@@ -45,13 +45,13 @@ logging.basicConfig(level=logging.INFO)
 # Limites de segurança (ajustáveis por variável de ambiente)
 # ==========================================================
 # Tamanho máximo do corpo da requisição inteira.
-MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH_MB", "60")) * 1024 * 1024
+MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH_MB", "500")) * 1024 * 1024
 # Quantidade máxima de arquivos por requisição, por categoria.
-MAX_CALIBRACAO = int(os.environ.get("MAX_CALIBRACAO", "30"))
-MAX_TESTE = int(os.environ.get("MAX_TESTE", "30"))
+MAX_CALIBRACAO = int(os.environ.get("MAX_CALIBRACAO", "200"))
+MAX_TESTE = int(os.environ.get("MAX_TESTE", "200"))
 # Teto de resolução por imagem (megapixels). Barra imagens gigantes que
-# estourariam a RAM do worker. 48 MP cobre qualquer webcam com folga.
-MAX_MEGAPIXELS = float(os.environ.get("MAX_MEGAPIXELS", "48"))
+# estourariam a RAM do worker. 120 MP cobre qualquer webcam com folga larga.
+MAX_MEGAPIXELS = float(os.environ.get("MAX_MEGAPIXELS", "120"))
 # Rate limit por IP para o endpoint de análise.
 RATE_LIMIT_ANALISE = os.environ.get("RATE_LIMIT_ANALISE", "10 per minute")
 
